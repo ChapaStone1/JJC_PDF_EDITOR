@@ -73,7 +73,7 @@ class JJCCombinar(GObject.GObject, Nautilus.MenuProvider):
 X
 cat > $P/DEBIAN/control <<X
 Package: $N
-Version: 0.1.0
+Version: 0.1.1
 Section: text
 Priority: optional
 Architecture: amd64

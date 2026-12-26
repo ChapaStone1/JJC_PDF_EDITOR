@@ -3,10 +3,10 @@ import os
 
 import pymupdf
 from PySide6.QtCore import Qt, QRectF, QSize, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPen, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QColorDialog, QComboBox, QDialog,
+from PySide6.QtGui import QColor, QIcon, QImage, QKeySequence, QPainter, QPen, QPixmap, QShortcut
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QColorDialog, QComboBox, QDialog,
                                QDialogButtonBox, QDoubleSpinBox, QFileDialog, QHBoxLayout,
-                               QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
+                               QListWidget, QListWidgetItem, QMenu, QMessageBox, QPlainTextEdit,
                                QPushButton, QScrollArea, QSplitter, QVBoxLayout, QWidget)
 
 from . import core
@@ -143,6 +143,7 @@ class Pagina(QWidget):
 
 class Visor(QSplitter):
     cambiado = Signal()
+    portapapeles = None                  # páginas copiadas (sirve entre pestañas)
 
     def __init__(self, doc, ruta=None):
         super().__init__(Qt.Horizontal)
@@ -157,6 +158,14 @@ class Visor(QSplitter):
         self.minis.setDragDropMode(QAbstractItemView.InternalMove)
         self.minis.model().rowsMoved.connect(lambda *_: QTimer.singleShot(0, self._reordenar))
         self.minis.itemClicked.connect(lambda it: self.ir_a(self.minis.row(it)))
+        self.minis.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.minis.customContextMenuRequested.connect(self._menu_paginas)
+        for tecla, accion in ((QKeySequence.Copy, self.copiar_paginas),
+                              (QKeySequence.Cut, self.cortar_paginas),
+                              (QKeySequence.Paste, self.pegar_paginas),
+                              (QKeySequence.Delete, self.eliminar_paginas)):
+            atajo = QShortcut(QKeySequence(tecla), self.minis, accion)
+            atajo.setContext(Qt.WidgetShortcut)    # solo con las miniaturas activas
         self.addWidget(self.minis)
 
         self.area = QScrollArea()
@@ -269,10 +278,126 @@ class Visor(QSplitter):
     def seleccion(self):
         return sorted(self.minis.row(i) for i in self.minis.selectedItems()) or [self.actual]
 
-    def girar(self):
+    def girar(self, grados=90):
         sel = self.seleccion()
-        self.modificar(lambda: [self.doc[i].set_rotation((self.doc[i].rotation + 90) % 360)
+        self.modificar(lambda: [self.doc[i].set_rotation((self.doc[i].rotation + grados) % 360)
                                 for i in sel])
+        self._seleccionar(sel)
+
+    def _seleccionar(self, indices):
+        self.minis.clearSelection()
+        for i in indices:
+            if 0 <= i < self.minis.count():
+                self.minis.item(i).setSelected(True)
+        if indices:
+            self.actual = max(0, min(indices[0], self.doc.page_count - 1))
+
+    def _menu_paginas(self, pos):
+        item = self.minis.itemAt(pos)
+        menu = QMenu(self)
+
+        def opcion(texto, fn, activa=True):
+            a = menu.addAction(texto)
+            a.triggered.connect(lambda _=False: fn())
+            a.setEnabled(activa)
+
+        hay = Visor.portapapeles is not None
+        if item:
+            if not item.isSelected():
+                self._seleccionar([self.minis.row(item)])
+            sel = self.seleccion()
+            varias = len(sel) > 1
+            p = "páginas" if varias else "página"
+            opcion(f"Copiar {p}\tCtrl+C", self.copiar_paginas)
+            opcion(f"Cortar {p}\tCtrl+X", self.cortar_paginas, len(sel) < self.doc.page_count)
+            opcion("Pegar antes", lambda: self.pegar_paginas(sel[0]), hay)
+            opcion("Pegar después\tCtrl+V", lambda: self.pegar_paginas(sel[-1] + 1), hay)
+            opcion(f"Duplicar {p}", self.duplicar_paginas)
+            opcion(f"Eliminar {p}\tSupr", self.eliminar_paginas, len(sel) < self.doc.page_count)
+            menu.addSeparator()
+            opcion("Girar a la derecha", self.girar)
+            opcion("Girar a la izquierda", lambda: self.girar(270))
+            opcion("Mover arriba", lambda: self.mover(-1), sel[0] > 0)
+            opcion("Mover abajo", lambda: self.mover(1), sel[-1] < self.doc.page_count - 1)
+            menu.addSeparator()
+            opcion("Insertar página en blanco después", lambda: self.insertar_blanco(sel[-1] + 1))
+            opcion("Insertar PDF después…", lambda: self.insertar_pdf(sel[-1] + 1))
+            menu.addSeparator()
+            opcion(f"Extraer {p} a un PDF nuevo…", self.extraer_paginas)
+            opcion("Copiar como imagen", self.copiar_imagen, not varias)
+        else:
+            fin = self.doc.page_count
+            opcion("Pegar al final", lambda: self.pegar_paginas(fin), hay)
+            opcion("Insertar página en blanco al final", lambda: self.insertar_blanco(fin))
+            opcion("Insertar PDF al final…", lambda: self.insertar_pdf(fin))
+        menu.exec(self.minis.viewport().mapToGlobal(pos))
+
+    def _copia_de(self, indices):
+        nuevo = pymupdf.open()
+        for i in indices:
+            nuevo.insert_pdf(self.doc, from_page=i, to_page=i)
+        return nuevo
+
+    def copiar_paginas(self):
+        Visor.portapapeles = self._copia_de(self.seleccion()).tobytes()
+
+    def cortar_paginas(self):
+        sel = self.seleccion()
+        if len(sel) < self.doc.page_count:
+            self.copiar_paginas()
+            self.modificar(lambda: self.doc.delete_pages(sel))
+
+    def _insertar(self, origen, posicion):
+        cantidad = origen.page_count
+        self.modificar(lambda: self.doc.insert_pdf(
+            origen, start_at=posicion if posicion < self.doc.page_count else -1))
+        self._seleccionar(list(range(posicion, posicion + cantidad)))
+
+    def pegar_paginas(self, posicion=None):
+        if Visor.portapapeles is None:
+            return
+        if posicion is None:
+            posicion = self.seleccion()[-1] + 1
+        self._insertar(pymupdf.open(stream=Visor.portapapeles, filetype="pdf"), posicion)
+
+    def duplicar_paginas(self):
+        sel = self.seleccion()
+        self._insertar(self._copia_de(sel), sel[-1] + 1)
+
+    def insertar_blanco(self, posicion):
+        ref = self.doc[max(0, posicion - 1)].rect
+        self.modificar(lambda: self.doc.new_page(
+            pno=posicion if posicion < self.doc.page_count else -1,
+            width=ref.width, height=ref.height))
+        self._seleccionar([posicion])
+
+    def insertar_pdf(self, posicion):
+        ruta, _ = QFileDialog.getOpenFileName(self, "Insertar PDF", "", "PDF (*.pdf)")
+        if not ruta:
+            return
+        try:
+            origen = core.abrir(ruta, getattr(self.window(), "_clave", None))
+        except Exception as ex:
+            QMessageBox.warning(self, "No se pudo abrir", str(ex))
+            return
+        self._insertar(origen, posicion)
+
+    def mover(self, paso):
+        sel = set(self.seleccion())
+        orden = list(range(self.doc.page_count))
+        marcadas = [i in sel for i in orden]
+        recorrido = range(1, len(orden)) if paso < 0 else range(len(orden) - 2, -1, -1)
+        for i in recorrido:
+            j = i + paso
+            if marcadas[i] and not marcadas[j]:
+                orden[i], orden[j] = orden[j], orden[i]
+                marcadas[i], marcadas[j] = False, True
+        self.modificar(lambda: self.doc.select(orden))
+        self._seleccionar([i for i, m in enumerate(marcadas) if m])
+
+    def copiar_imagen(self):
+        pix = self.doc[self.seleccion()[0]].get_pixmap(dpi=150, alpha=False)
+        QApplication.clipboard().setImage(a_imagen(pix))
 
     def eliminar_paginas(self):
         sel = self.seleccion()

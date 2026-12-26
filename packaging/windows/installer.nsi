@@ -58,7 +58,7 @@ Section
   WriteRegStr HKLM "${VERBO}\command" "" '"${EXE}" --combine "%1"'
 
   WriteRegStr HKLM "${UNKEY}" "DisplayName" "${APP}"
-  WriteRegStr HKLM "${UNKEY}" "DisplayVersion" "0.1.0"
+  WriteRegStr HKLM "${UNKEY}" "DisplayVersion" "0.1.1"
   WriteRegStr HKLM "${UNKEY}" "Publisher" "Juan Jose Chaparro"
   WriteRegStr HKLM "${UNKEY}" "DisplayIcon" "${EXE}"
   WriteRegStr HKLM "${UNKEY}" "UninstallString" '"$INSTDIR\desinstalar.exe"'
