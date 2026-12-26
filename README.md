@@ -5,6 +5,12 @@
 Powered by Juan Jose Chaparro Dev & Claude AI.
 Sección Ce.P.A.I.D. E.P.S.D. Bahía Blanca. Policía de la Provincia de Buenos Aires, 2026.
 
+## Descarga:
+
+- **Windows 10/11:** [JJC_PDF_Editor_0.1.1_Setup.exe](../../releases/download/v0.1.1-beta/JJC_PDF_Editor_0.1.1_Setup.exe)
+- **Linux (Debian):** [jjc-pdf-editor_0.1.1_amd64.deb](../../releases/download/v0.1.1-beta/jjc-pdf-editor_0.1.1_amd64.deb)
+- [Ver todas las versiones](../../releases)
+
 ## Funciones
 
 - Abrir varios PDF en pestañas, con miniaturas de las páginas y zoom.
